@@ -77,11 +77,11 @@ def generate_report(videos, outliers, producer_signals, previous):
     top_videos = sorted(videos, key=lambda v: v["_velocity"], reverse=True)[:12]
     data = {
         "batch_size": len(videos),
-        "top_videos": [{"creator": v.get("creators", {}).get("tiktok_username"), "sound": v.get("sounds", {}).get("sound_name"),
-                         "is_original": v.get("sounds", {}).get("is_original"), "likes_per_hour": round(v["_velocity"])} for v in top_videos],
-        "outliers": [{"creator": v.get("creators", {}).get("tiktok_username"), "likes_per_hour": round(v["_velocity"]),
+        "top_videos": [{"creator": (v.get("creators") or {}).get("tiktok_username"), "sound": (v.get("sounds") or {}).get("sound_name"),
+                         "is_original": (v.get("sounds") or {}).get("is_original"), "likes_per_hour": round(v["_velocity"])} for v in top_videos],
+        "outliers": [{"creator": (v.get("creators") or {}).get("tiktok_username"), "likes_per_hour": round(v["_velocity"]),
                        "caption": (v.get("caption") or "")[:100]} for v in outliers[:6]],
-        "producer_signal_videos": [{"creator": v.get("creators", {}).get("tiktok_username"), "signal_keyword": v["_signal"],
+        "producer_signal_videos": [{"creator": (v.get("creators") or {}).get("tiktok_username"), "signal_keyword": v["_signal"],
                                      "likes_per_hour": round(v["_velocity"])} for v in producer_signals[:6]],
     }
     prev_context = f"\n\nPrevious report headline for comparison: {previous.get('headline')}" if previous else ""
