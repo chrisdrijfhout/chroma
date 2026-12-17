@@ -1,61 +1,43 @@
 """
-Searches TikTok for each catalog track by "artist track" name, using the
-chromarecords/tiktok-sound-scraper-task saved task. Validates each match
-against the original query before saving it — a search-based lookup can
-return the wrong song, so a bad match is discarded rather than trusted.
-
-MAX_TRACKS_PER_RUN covers the full catalog in one run. There's no way to
-check live Apify account balance from here, so this is a call-count cap,
-not a true dollar cap — check Apify's Usage tab after this run to confirm
-real cost before scheduling it to run regularly.
+Searches TikTok (via TikWM) for each catalog track by "artist track" name
+and picks the video whose SOUND best matches the query. Validates each
+match before saving it — a search-based lookup can return the wrong song,
+so a bad match is discarded rather than trusted.
 """
-import os, json
+import os
 from difflib import SequenceMatcher
-from apify_client import ApifyClient
 from supabase import create_client
 
-sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
-client = ApifyClient(os.environ["APIFY_API_TOKEN"])
+from tikwm import search_videos, music_info
 
-TASK_ID = "a3KgzFhmrq2ajr3zH"
+sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
+
 MAX_TRACKS_PER_RUN = 150  # covers the full ~97-track catalog in one run
 MATCH_CONFIDENCE_THRESHOLD = 0.45  # below this, the match is discarded
 
 
-def get_dataset_items(run):
-    dataset_id = (
-        run.get("defaultDatasetId") if isinstance(run, dict)
-        else getattr(run, "default_dataset_id", None)
-    )
-    if not dataset_id:
-        return []
-    return list(client.dataset(dataset_id).iterate_items())
-
-
 def search_sound(query, debug=False):
-    run_input = {
-        "soundUrls": [],
-        "startUrls": [],
-        "clipIds": [],
-        "searchQueries": [query],
-        "outputMode": "sounds",
-        "maxSounds": 1,
-        "maxSearchResultsPerQuery": 1,
-        "maxVideosPerSound": 0,
-        "includeRawData": False,
-    }
-    run = client.task(TASK_ID).call(task_input=run_input)
-    items = get_dataset_items(run)
-    if not items:
+    """Returns the best-matching sound among search results, as a dict with
+    title / authorName / musicId / videoCount keys."""
+    videos = search_videos(query, max_items=30, max_age_days=180)
+    best, best_conf = None, 0.0
+    for v in videos:
+        if not v.get("sound_id"):
+            continue
+        item = {"title": v.get("sound_title") or "", "authorName": v.get("sound_author") or "", "musicId": v["sound_id"]}
+        conf = match_confidence(query, item)
+        if conf > best_conf:
+            best, best_conf = item, conf
+    if not best:
         print(f"  (no result for query: {query!r})")
         return None
-
-    item = items[0]
+    info = music_info(best["musicId"]) or {}
+    count = info.get("video_count") or info.get("videoCount")
+    if isinstance(count, int):
+        best["videoCount"] = count
     if debug:
-        print(f"=== DEBUG sample response for query {query!r} ===")
-        print(json.dumps(item, indent=2)[:1500])
-
-    return item
+        print(f"=== DEBUG best match for {query!r}: {best}")
+    return best
 
 
 def extract_sound_id(item):
