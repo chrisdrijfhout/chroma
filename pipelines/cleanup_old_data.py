@@ -17,7 +17,12 @@ def main():
 
     # Find old videos, but skip any that are linked to a deal — keep
     # those forever regardless of age, since that's a real record.
-    old_videos = sb.table("videos").select("id, tiktok_video_id").lt("last_collected_at", cutoff).execute().data or []
+    # Two kinds of "old": not seen in a scrape for DAYS_TO_KEEP days, or
+    # POSTED more than DAYS_TO_KEEP days ago (the stale videos the old
+    # Apify setup kept pulling in).
+    stale = sb.table("videos").select("id, tiktok_video_id").lt("last_collected_at", cutoff).execute().data or []
+    posted_long_ago = sb.table("videos").select("id, tiktok_video_id").lt("published_at", cutoff).execute().data or []
+    old_videos = list({v["id"]: v for v in stale + posted_long_ago}.values())
     deal_video_ids = {d["video_id"] for d in sb.table("deals").select("video_id").execute().data or [] if d["video_id"]}
 
     deletable = [v for v in old_videos if v["id"] not in deal_video_ids]
