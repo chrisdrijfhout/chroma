@@ -1,0 +1,12 @@
+{
+  "_help": "Edit this file to change what Chroma scrapes. Each genre has a list of search terms (hashtags work without the #). max_age_days: videos posted longer ago are thrown away. per_term: videos pulled per search term per sort order. sort_types: 0 = most relevant, 1 = most liked. region: 2-letter country code, or empty for worldwide.",
+  "max_age_days": 3,
+  "per_term": 60,
+  "sort_types": [0, 1],
+  "region": "",
+  "genres": {
+    "phonk": ["phonk", "phonkmusic", "driftphonk", "brazilianphonk", "aggressivephonk", "housephonk", "phonkedit", "phonkproducer"],
+    "hardtekk": ["hardtekk", "hardtek", "tekk", "hardtechno", "schranz", "hardtekkremix", "tekkno"],
+    "electronic": ["electronicmusic", "edm", "techhouse", "hardstyle", "flstudio", "musicproducer", "unreleased", "newmusic"]
+  }
+}
