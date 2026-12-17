@@ -11,25 +11,6 @@ BUCKET = "thumbnails"
 # smeared window of several minutes.
 RUN_TIMESTAMP = datetime.now(timezone.utc).isoformat()
 
-def get_field(item, dotted_path):
-    """Tries BOTH possible shapes: a literal flat key like 'channel.username'
-    (what Apify's console table view displays), and genuinely nested dict
-    access like item['channel']['username'] (what the raw API might
-    actually return). Whichever is true, this finds it."""
-    # Try flat first
-    if dotted_path in item and item[dotted_path] is not None:
-        return item[dotted_path]
-    # Try nested
-    parts = dotted_path.split(".")
-    current = item
-    for p in parts:
-        if isinstance(current, dict) and p in current:
-            current = current[p]
-        else:
-            return None
-    return current
-
-
 def looks_like_original_sound(title):
     # Simple, deliberate: just check for the word "original" anywhere in
     # the sound's name. Catches "original sound", "sonido original", and
@@ -73,10 +54,11 @@ def mirror_thumbnail(image_url, video_id_raw):
 
 
 def upsert_creator(item):
-    username = get_field(item, "channel.username") or "unknown"
+    username = item.get("creator_username") or "unknown"
     row = {
         "tiktok_username": username,
-        "tiktok_user_id": get_field(item, "channel.id"),
+        "tiktok_user_id": item.get("creator_id"),
+        "profile_url": f"https://www.tiktok.com/@{username}",
         "last_seen_at": RUN_TIMESTAMP,
     }
     res = sb.table("creators").upsert(row, on_conflict="tiktok_username").execute()
@@ -84,12 +66,14 @@ def upsert_creator(item):
 
 
 def upsert_sound(item):
-    music_id = get_field(item, "song.id")
+    music_id = item.get("sound_id")
     if not music_id:
         return None
-    title = get_field(item, "song.title")
-    artist = get_field(item, "song.artist")
-    is_original = looks_like_original_sound(title)
+    title = item.get("sound_title")
+    artist = item.get("sound_author")
+    is_original = item.get("sound_is_original")
+    if is_original is None:
+        is_original = looks_like_original_sound(title)
     row = {
         "tiktok_sound_id": str(music_id),
         "sound_name": title,
@@ -102,10 +86,10 @@ def upsert_sound(item):
 
 
 def upsert_video(item, creator_id, sound_id):
-    video_url = item.get("postPage") or ""
-    video_id_raw = item.get("id") or video_url
+    video_url = item.get("url") or ""
+    video_id_raw = item["video_id"]
 
-    raw_thumb = get_field(item, "video.thumbnail") or get_field(item, "video.cover")
+    raw_thumb = item.get("cover")
     thumbnail_url = mirror_thumbnail(raw_thumb, video_id_raw) or mirror_thumbnail(
         get_oembed_thumbnail(video_url), video_id_raw
     )
@@ -115,8 +99,8 @@ def upsert_video(item, creator_id, sound_id):
         "video_url": video_url,
         "creator_id": creator_id,
         "sound_id": sound_id,
-        "caption": item.get("title"),
-        "published_at": item.get("uploadedAtFormatted"),
+        "caption": item.get("caption"),
+        "published_at": datetime.fromtimestamp(item["created_at"], timezone.utc).isoformat() if item.get("created_at") else None,
         "thumbnail_url": thumbnail_url,
         "like_count_snapshot": item.get("likes", 0),
         "last_collected_at": RUN_TIMESTAMP,
@@ -134,6 +118,21 @@ def upsert_video(item, creator_id, sound_id):
     return video_id
 
 
+_tag_ids = {}
+
+
+def link_tags(video_id, tags):
+    """Remember which search terms found this video (hashtags table)."""
+    for tag in tags:
+        tag = tag.lower().lstrip("#")
+        if tag not in _tag_ids:
+            res = sb.table("hashtags").upsert({"tag": tag, "is_tracked": True}, on_conflict="tag").execute()
+            _tag_ids[tag] = res.data[0]["id"]
+        sb.table("video_hashtags").upsert(
+            {"video_id": video_id, "hashtag_id": _tag_ids[tag]}, on_conflict="video_id,hashtag_id"
+        ).execute()
+
+
 def main():
     with open("raw_tiktok.json") as f:
         items = json.load(f)
@@ -142,22 +141,14 @@ def main():
         print("No items in raw_tiktok.json — nothing to process")
         return
 
-    # Debug: confirm the real shape of channel/song fields for the first
-    # item, so if anything's still wrong we can see exactly why.
-    first = items[0]
-    print("=== DEBUG: field resolution for first item ===")
-    print(f"channel.username resolved to: {get_field(first, 'channel.username')!r}")
-    print(f"song.id resolved to: {get_field(first, 'song.id')!r}")
-    print(f"song.title resolved to: {get_field(first, 'song.title')!r}")
-    print(f"Raw top-level keys: {list(first.keys())}")
-
     processed = 0
     failed = 0
     for item in items:
         try:
             creator_id = upsert_creator(item)
             sound_id = upsert_sound(item)
-            upsert_video(item, creator_id, sound_id)
+            video_id = upsert_video(item, creator_id, sound_id)
+            link_tags(video_id, item.get("tags") or [])
             processed += 1
         except Exception as e:
             failed += 1
