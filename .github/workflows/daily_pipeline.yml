@@ -1,18 +1,21 @@
-name: Daily Phonk Radar Pipeline
+name: Daily Chroma Pipeline
 
 on:
   workflow_dispatch: {}
   schedule:
     - cron: '0 6 * * *'   # once every 24 hours
 
+permissions:
+  contents: write   # lets the run publish reports/ to the `reports` branch
+
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-      APIFY_API_TOKEN: ${{ secrets.APIFY_API_TOKEN }}
+      RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}   # optional; leave unset to use free TikWM
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
@@ -22,12 +25,25 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Collect TikTok data
         run: python pipelines/collect_tiktok.py
+      - name: Hits of today
+        run: python pipelines/daily_hits.py
+      - name: Publish hits report to the reports branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/pub && cp reports/* /tmp/pub/ && cd /tmp/pub
+          git init -q && git checkout -q -b reports
+          git -c user.name=chroma-bot -c user.email=chroma-bot@users.noreply.github.com add . 
+          git -c user.name=chroma-bot -c user.email=chroma-bot@users.noreply.github.com commit -qm "Hits of today $(date -u +%F)"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" reports
       - name: Upsert videos/creators/sounds
         run: python pipelines/update_records.py
       - name: Compute daily rollups
         run: python pipelines/compute_daily_metrics.py
       - name: Compute trend scores
         run: python pipelines/compute_trend_scores.py
+      - name: Remove old videos
+        run: python pipelines/cleanup_old_data.py
       - name: Generate fresh AI brief
         run: python ai/generate_weekly_insight.py
       - name: Notify on failure
